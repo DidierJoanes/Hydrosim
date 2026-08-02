@@ -105,6 +105,9 @@ class Exploitation(Base):
     debit_evacue = Column(Numeric(7, 2), nullable=False)
     debit_deverse = Column(Numeric(7, 2), nullable=False)
     horodatage = Column(DateTime(timezone=True), server_default=func.now())
+    validee = Column(Boolean, default=False, nullable=False)
+    valide_le = Column(DateTime, nullable=True)
+    rejetee = Column(Boolean, default=False, nullable=False)
 
     barrage = relationship("Barrage", back_populates="exploitations")
     utilisateur = relationship("Utilisateur", back_populates="exploitations")
@@ -124,10 +127,15 @@ class Recommendation(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     exploitation_id = Column(Integer, ForeignKey("exploitation.id"))
+    code_regle = Column(String(30), nullable=True)
     titre = Column(String(150), nullable=False)
     description = Column(Text, nullable=False)
     justification = Column(Text, nullable=False)
+    consequences_attendues = Column(Text, nullable=True)
     priorite = Column(String(20), nullable=False)
+    pertinence_score = Column(Integer, default=0)
+    rejetee_securite = Column(Boolean, default=False)
+    motif_rejet = Column(Text, nullable=True)
     validee = Column(Boolean, default=False)
     cree_le = Column(DateTime(timezone=True), server_default=func.now())
 

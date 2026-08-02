@@ -16,9 +16,9 @@ with SessionLocal() as _db:
     seeder_donnees_initiales(_db)
 
 app = FastAPI(
-    title="HydroSim v0.4 - API Backend",
+    title="HydroSim v0.6 - API Backend",
     description="Système d'Aide à la Décision pour la gestion hydraulique et énergétique",
-    version="0.4.0"
+    version="0.6.0"
 )
 
 app.add_middleware(
@@ -36,4 +36,4 @@ app.include_router(simulation_router)
 
 @app.get("/")
 def read_root():
-    return {"status": "ok", "message": "HydroSim Backend API en ligne", "version": "0.4.0"}
+    return {"status": "ok", "message": "HydroSim Backend API en ligne", "version": "0.6.0"}

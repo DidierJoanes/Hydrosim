@@ -1,5 +1,88 @@
 # Changelog — HydroSim Backend
 
+## v0.6.0 — Sécurité & arbitrage
+
+Règles métier ciblées : **RM-SEC-001 à RM-SEC-003, RM-GEN-001**.
+
+### Ajouté
+- **Validation opérateur obligatoire avant application (RM-GEN-001)** —
+  changement d'architecture majeur : `POST /recommendations/analyser`
+  ne modifie plus l'état réel du barrage. Il calcule et retourne une
+  **proposition** (bilan de production, consignes d'évacuateurs,
+  recommandations), avec `"validee": false`. Aucune ouverture de passe
+  n'est appliquée tant qu'un opérateur n'a pas explicitement validé.
+- **`POST /recommendations/{exploitation_id}/valider`** : applique
+  réellement les consignes calculées (mutation des `Passe`), marque
+  l'exploitation et ses recommandations retenues comme validées.
+  Protégé par deux garde-fous : une exploitation déjà validée ou
+  rejetée ne peut pas être re-validée (409), et si une exploitation
+  plus récente a déjà été validée entre-temps pour le même barrage, la
+  validation est refusée (409) pour éviter d'appliquer une proposition
+  devenue obsolète.
+- **`POST /recommendations/{exploitation_id}/rejeter`** : symétrique
+  explicite — un opérateur peut refuser une proposition.
+- **`GET /barrage/{id}/etat` ne reflète plus que la dernière
+  exploitation VALIDÉE** (et non la dernière proposition calculée),
+  pour que le tableau de bord affiche toujours l'état réel appliqué.
+- **`app/domain/securite/arbitrage.py`** (nouveau module) :
+  `MoteurArbitrageSecurite` explicite chaque arbitrage sécurité vs
+  production (RM-SEC-001, RM-SEC-003) — champ `arbitrage_securite`
+  dans la réponse d'analyse, qui signale par exemple qu'une puissance a
+  été plafonnée ou qu'une cote hors limites impose la priorité
+  sécurité. RM-SEC-002 (aucune recommandation ne dépasse les limites)
+  reste garanti *par construction* : plafonnement strict de la
+  puissance (v0.3), limite mécanique des passes (v0.4), et rejet
+  systématique des stratégies infaisables (v0.5).
+- `Exploitation.validee`, `Exploitation.valide_le`, `Exploitation.rejetee`
+  (nouvelles colonnes) portent ce workflow de validation.
+
+### Correction importante
+- **En v0.2–v0.4, `POST /recommendations/analyser` appliquait
+  immédiatement les ouvertures de passes calculées à chaque appel**,
+  ce qui contrevenait à RM-GEN-001 (« HydroSim assiste les exploitants
+  mais ne prend jamais automatiquement une décision opérationnelle »).
+  C'est corrigé en v0.6 : seule une validation explicite applique une
+  action réelle. Les alertes (RM-ALT-001/RM-SEC-004), elles, restent
+  déclenchées immédiatement à l'analyse — elles signalent un état
+  observé, pas une action décidée, donc n'ont pas à attendre validation.
+
+---
+
+## v0.5.0 — Recommandations enrichies
+
+Règles métier ciblées : **RM-REC-001 à RM-REC-004, RM-GEN-002**.
+
+### Ajouté
+- **`app/domain/recommendation/generator.py`** (nouveau module, package
+  auparavant vide) : `MoteurRecommandations.generer()` construit des
+  recommandations structurées à partir des résultats du moteur de
+  règles et des bilans de production/évacuation :
+  - **RM-GEN-002 / RM-REC-003** : chaque recommandation porte un
+    `titre`, une `description`, une `justification` (données utilisées,
+    règles appliquées, calcul réalisé), des `consequences_attendues` et
+    un niveau de `priorite` (CRITIQUE / HAUTE / MOYENNE / FAIBLE).
+  - **RM-REC-001** : lorsqu'il y a un débit excédentaire à gérer,
+    plusieurs stratégies alternatives sont générées — turbinage
+    additionnel, évacuation progressive, stratégie combinée — chacune
+    avec ses propres conséquences chiffrées.
+  - **RM-REC-002** : les recommandations retenues sont classées par
+    pertinence (priorité, puis score), les recommandations rejetées
+    étant reléguées en fin de liste.
+  - **RM-REC-004** : toute stratégie qui dépasserait une limite
+    d'exploitation (ex. puissance maximale) est automatiquement
+    rejetée — elle reste visible avec son motif de rejet
+    (`rejetee_securite`, `motif_rejet`) pour la traçabilité, mais
+    `pertinence_score = 0` et jamais appliquée.
+- Chaque recommandation générée est persistée (`Recommendation`, y
+  compris les rejetées) et liée à l'`Exploitation` correspondante — par
+  anticipation sur RM-HIS-002 (v0.7).
+- `Recommendation` (nouvelles colonnes) : `code_regle`,
+  `consequences_attendues`, `pertinence_score`, `rejetee_securite`,
+  `motif_rejet`.
+- La réponse de `POST /recommendations/analyser` inclut désormais
+  `recommandations: [...]` (liste triée, structure ci-dessus).
+
+
 ## v0.4.0 — Évacuateurs & débit déversé
 
 Périmètre défini dans le rapport d'audit (`HydroSim_Audit_Backend_v0.1.docx`),

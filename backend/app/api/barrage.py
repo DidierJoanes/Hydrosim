@@ -46,10 +46,11 @@ def obtenir_etat_barrage(barrage_id: int, db: Session = Depends(get_db)):
     """
     RM-SUP-001 : tableau de bord principal.
 
-    Agrège en un seul appel la dernière exploitation connue (cote amont,
-    débit entrant, puissance, débits turbiné/évacué/déversé), l'état de
-    chaque groupe et de chaque passe d'évacuation, ainsi que les alertes
-    actives du barrage.
+    Agrège en un seul appel la dernière exploitation VALIDÉE (cote amont,
+    débit entrant, puissance, débits turbiné/évacué/déversé — RM-GEN-001 :
+    les propositions non encore validées par un opérateur n'apparaissent
+    pas ici), l'état de chaque groupe et de chaque passe d'évacuation,
+    ainsi que les alertes actives du barrage.
     """
     barrage = db.query(Barrage).filter(Barrage.id == barrage_id).first()
     if not barrage:
@@ -57,7 +58,7 @@ def obtenir_etat_barrage(barrage_id: int, db: Session = Depends(get_db)):
 
     derniere_exploitation = (
         db.query(Exploitation)
-        .filter(Exploitation.barrage_id == barrage_id)
+        .filter(Exploitation.barrage_id == barrage_id, Exploitation.validee == True)  # noqa: E712
         .order_by(Exploitation.horodatage.desc())
         .first()
     )
