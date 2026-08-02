@@ -34,6 +34,11 @@ class PasseEtatSchema(BaseModel):
     numero: int
     ouverture_max: float
     ouverture_actuelle: float
+    derniere_modification: Optional[datetime] = None
+
+
+class GroupeEtatUpdateSchema(BaseModel):
+    etat: EtatGroupeEnum
 
 
 class DerniereExploitationSchema(BaseModel):

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.entities import Barrage, Groupe, Passe, Exploitation
 from app.services.alerte_service import AlerteService
-from app.schemas.barrage import BarrageResumeSchema, EtatBarrageSchema
+from app.schemas.barrage import BarrageResumeSchema, EtatBarrageSchema, GroupeEtatSchema, GroupeEtatUpdateSchema
 
 router = APIRouter(prefix="/barrage", tags=["Barrage & Tableau de bord"])
 
@@ -15,6 +15,30 @@ router = APIRouter(prefix="/barrage", tags=["Barrage & Tableau de bord"])
 def lister_barrages(db: Session = Depends(get_db)):
     """Liste les barrages connus du système (référentiel de base)."""
     return db.query(Barrage).order_by(Barrage.id).all()
+
+
+@router.patch("/{barrage_id}/groupes/{numero}", response_model=GroupeEtatSchema)
+def modifier_etat_groupe(
+    barrage_id: int, numero: int, payload: GroupeEtatUpdateSchema, db: Session = Depends(get_db)
+):
+    """
+    RM-PROD-002 : fait évoluer l'état réel d'un groupe (panne, mise en
+    maintenance, remise en service...). Un groupe qui n'est pas
+    `EN_SERVICE` n'est ensuite plus jamais engagé par le calcul de
+    répartition de charge dans `POST /recommendations/analyser`.
+    """
+    groupe = (
+        db.query(Groupe)
+        .filter(Groupe.barrage_id == barrage_id, Groupe.numero == numero)
+        .first()
+    )
+    if not groupe:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Groupe non trouvé")
+
+    groupe.etat = payload.etat
+    db.commit()
+    db.refresh(groupe)
+    return groupe
 
 
 @router.get("/{barrage_id}/etat", response_model=EtatBarrageSchema)

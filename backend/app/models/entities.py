@@ -65,6 +65,7 @@ class Passe(Base):
     numero = Column(Integer, nullable=False)
     ouverture_max = Column(Numeric(4, 2), default=14.00)
     ouverture_actuelle = Column(Numeric(4, 2), default=0.00)
+    derniere_modification = Column(DateTime, nullable=True)
 
     barrage = relationship("Barrage", back_populates="passes")
 
