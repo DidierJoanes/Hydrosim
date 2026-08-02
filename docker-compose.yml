@@ -1,0 +1,42 @@
+version: '3.8'
+
+services:
+  # Base de données PostgreSQL
+  db:
+    image: postgres:15-alpine
+    container_name: hydrosim_db
+    restart: always
+    environment:
+      POSTGRES_USER: hydrosim_user
+      POSTGRES_PASSWORD: hydrosim_password
+      POSTGRES_DB: hydrosim_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hydrosim_user -d hydrosim_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Application Backend FastAPI
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: hydrosim_backend
+    restart: always
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - ./backend:/app
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://hydrosim_user:hydrosim_password@db:5432/hydrosim_db
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

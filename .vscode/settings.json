@@ -1,0 +1,16 @@
+{
+    "chat.tools.terminal.autoApprove": {
+        "/^Set-Location 'c:\\\\Users\\\\didie\\\\hydrosim'; \\$files = @\\(\n  'docs/Specifications/HydroSim – Spécifications fonctionnelles détaillées\\.docx',\n  'docs/Specifications/HYDROSIM-ANL-001_Analyse_des_Besoins\\.docx',\n  'docs/Rules/HYDROSIM-RM-001_Referentiel_des_Regles_Metier\\.docx'\n\\); foreach \\(\\$f in \\$files\\) \\{ Write-Host \"===== \\$f =====\"; python -c \"import sys, zipfile; from xml\\.etree import ElementTree as ET; path=sys\\.argv\\[1\\]\\.replace\\('\\\\\\\\','/'\\); z=zipfile\\.ZipFile\\(path\\); xml=z\\.read\\('word/document\\.xml'\\); root=ET\\.fromstring\\(xml\\); ns=\\{'w':'http://schemas\\.openxmlformats\\.org/wordprocessingml/2006/main'\\}; out=\\[\\]; \nfor p in root\\.findall\\('\\.//w:p', ns\\):\n    txt=''\\.join\\(node\\.text or '' for node in p\\.findall\\('\\.//w:t', ns\\)\\)\\.strip\\(\\)\n    if txt: out\\.append\\(txt\\)\nprint\\('\\\\n'\\.join\\(out\\[:160\\]\\)\\)\" \"\\$f\" \\}$/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "/^Set-Location 'c:\\\\Users\\\\didie\\\\hydrosim\\\\backend'; \\$env:PYTHONPATH='\\.'; C:/Users/didie/AppData/Local/Programs/Python/Python312/python\\.exe -m pytest tests/test_api_smoke\\.py$/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "/^Set-Location 'c:\\\\Users\\\\didie\\\\hydrosim\\\\backend'; \\$env:PYTHONPATH='\\.'; uvicorn app\\.main:app --host 127\\.0\\.0\\.1 --port 8000$/": {
+            "approve": true,
+            "matchCommandLine": true
+        }
+    }
+}
