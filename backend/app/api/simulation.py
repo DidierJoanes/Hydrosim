@@ -20,7 +20,7 @@ class DemandeSimulationSchema(BaseModel):
     puissance_cible_mw: float = Field(
         ..., json_schema_extra={"example": 240.0}, description="Consigne de production globale"
     )
-    groupes_actifs: int = Field(default=5, ge=0, le=6, description="Nombre de groupes dispos")
+    groupes_actifs: int = Field(default=5, ge=0, le=8, description="Nombre de groupes dispos (8 au maximum à Songloulou)")
     ouverture_vannes_pourcentage: float = Field(default=20.0, ge=0.0, le=100.0, description="% d'ouverture des passe d'évacuation")
 
 @router.post("/run", response_model=ResultatSimulationSchema)

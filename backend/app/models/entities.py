@@ -96,6 +96,8 @@ class Exploitation(Base):
     id = Column(Integer, primary_key=True, index=True)
     barrage_id = Column(Integer, ForeignKey("barrage.id"))
     utilisateur_id = Column(Integer, ForeignKey("utilisateur.id"))
+    cote_amont = Column(Numeric(6, 3), nullable=True)
+    debit_entrant = Column(Numeric(8, 2), nullable=True)
     puissance_demande = Column(Numeric(6, 2), nullable=False)
     puissance_produite = Column(Numeric(6, 2), nullable=False)
     debit_turbine = Column(Numeric(7, 2), nullable=False)
