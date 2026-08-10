@@ -6,7 +6,14 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.entities import Barrage, Groupe, Passe, Exploitation
 from app.services.alerte_service import AlerteService
-from app.schemas.barrage import BarrageResumeSchema, EtatBarrageSchema, GroupeEtatSchema, GroupeEtatUpdateSchema
+from app.schemas.barrage import (
+    BarrageResumeSchema,
+    EtatBarrageSchema,
+    GroupeEtatSchema,
+    GroupeEtatUpdateSchema,
+    PasseEtatSchema,
+    PasseEtatUpdateSchema,
+)
 
 router = APIRouter(prefix="/barrage", tags=["Barrage & Tableau de bord"])
 
@@ -36,9 +43,40 @@ def modifier_etat_groupe(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Groupe non trouvé")
 
     groupe.etat = payload.etat
+    # v0.6.1 (RM-PROD-006) : ne toucher à la capacité effective que si le
+    # champ a été explicitement envoyé (y compris `null` pour la remettre
+    # à la capacité nominale) — distinct d'un champ simplement omis.
+    if "puissance_max_actuelle" in payload.model_fields_set:
+        groupe.puissance_max_actuelle = payload.puissance_max_actuelle
     db.commit()
     db.refresh(groupe)
     return groupe
+
+
+@router.patch("/{barrage_id}/passes/{numero}", response_model=PasseEtatSchema)
+def modifier_sante_passe(
+    barrage_id: int, numero: int, payload: PasseEtatUpdateSchema, db: Session = Depends(get_db)
+):
+    """
+    RM-EVA-006 (v0.6.1) : fait évoluer l'état de santé réel d'une passe
+    d'évacuation (débit maximal effectif, distinct de la limite mécanique
+    `ouverture_max`). Une passe en santé dégradée est ensuite priorisée
+    en dernier lors de l'ouverture séquentielle calculée par
+    `MoteurEvacuateurs` dans `POST /recommendations/analyser`.
+    """
+    passe = (
+        db.query(Passe)
+        .filter(Passe.barrage_id == barrage_id, Passe.numero == numero)
+        .first()
+    )
+    if not passe:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Passe non trouvée")
+
+    if "debit_max_actuel" in payload.model_fields_set:
+        passe.debit_max_actuel = payload.debit_max_actuel
+    db.commit()
+    db.refresh(passe)
+    return passe
 
 
 @router.get("/{barrage_id}/etat", response_model=EtatBarrageSchema)

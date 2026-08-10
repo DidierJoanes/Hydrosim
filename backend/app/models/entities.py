@@ -36,8 +36,14 @@ class Barrage(Base):
     cote_optimale = Column(Numeric(5, 2), default=528.00)
     cote_min_admissible = Column(Numeric(5, 2), default=526.20)
     cote_max_admissible = Column(Numeric(5, 2), default=528.35)
-    puissance_max_totale = Column(Numeric(6, 2), default=348.00)
+    puissance_max_totale = Column(Numeric(6, 2), default=384.00)
     debit_max_turbine = Column(Numeric(7, 2), default=1097.00)
+    # v0.6.1 — RM-SEC-005 : seuil de débit entrant déclenchant une situation
+    # de crue exceptionnelle, indépendamment de la cote (besoin exprimé par
+    # l'exploitant). Nullable : si non configuré, ce déclencheur est
+    # simplement ignoré. Valeur provisoire au seed, à confirmer avec
+    # l'exploitant (voir CHANGELOG v0.6.1).
+    debit_entrant_seuil_crue_exceptionnelle = Column(Numeric(8, 2), nullable=True)
 
     groupes = relationship("Groupe", back_populates="barrage")
     passes = relationship("Passe", back_populates="barrage")
@@ -54,6 +60,11 @@ class Groupe(Base):
     puissance_nominale = Column(Numeric(5, 2), default=48.00)
     debit_unitaire = Column(Numeric(6, 2), default=137.00)
     etat = Column(Enum(EtatGroupeEnum), default=EtatGroupeEnum.EN_SERVICE)
+    # v0.6.1 — RM-PROD-006 : capacité effective d'un groupe en état de santé
+    # dégradée (ex. souci technique en attente d'entretien le week-end),
+    # distincte de EtatGroupeEnum qui ne capture que présence/absence.
+    # Nullable : None signifie "capacité nominale pleine" (puissance_nominale).
+    puissance_max_actuelle = Column(Numeric(5, 2), nullable=True)
 
     barrage = relationship("Barrage", back_populates="groupes")
 
@@ -66,6 +77,12 @@ class Passe(Base):
     ouverture_max = Column(Numeric(4, 2), default=14.00)
     ouverture_actuelle = Column(Numeric(4, 2), default=0.00)
     derniere_modification = Column(DateTime, nullable=True)
+    # v0.6.1 — RM-EVA-006 : débit maximal effectif d'une passe en santé
+    # dégradée, distinct de la limite mécanique ouverture_max. Nullable :
+    # None signifie "capacité nominale pleine" (MoteurEvacuateurs.DEBIT_MAX_PAR_PASSE).
+    # Utilisé pour ordonner les passes par santé décroissante lors de
+    # l'ouverture séquentielle.
+    debit_max_actuel = Column(Numeric(6, 2), nullable=True)
 
     barrage = relationship("Barrage", back_populates="passes")
 

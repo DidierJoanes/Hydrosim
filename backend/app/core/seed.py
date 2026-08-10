@@ -23,8 +23,18 @@ def seeder_donnees_initiales(db: Session) -> Barrage:
         cote_optimale=528.00,
         cote_min_admissible=526.20,
         cote_max_admissible=528.35,
-        puissance_max_totale=348.00,
+        # Bug v0.6.0 corrigé en v0.6.1 : 8 groupes x 48 MW = 384 MW,
+        # confirmé par l'exploitant (transcription entretien) — pas 348 MW.
+        puissance_max_totale=384.00,
         debit_max_turbine=1097.00,
+        # Valeur PROVISOIRE (à confirmer avec l'exploitant) : l'entretien
+        # cite "plus de 10 000 m³/s" pour une crue exceptionnelle, ce qui
+        # est physiquement incohérent avec la capacité d'évacuation totale
+        # du barrage (~4 800 m³/s à ouverture max des 7 passes) — probable
+        # imprécision/erreur de transcription. En attendant confirmation,
+        # on retient un seuil conservateur pour ne pas laisser ce
+        # déclencheur d'urgence totalement désactivé.
+        debit_entrant_seuil_crue_exceptionnelle=2500.00,
     )
     db.add(barrage)
     db.flush()  # récupère barrage.id sans committer

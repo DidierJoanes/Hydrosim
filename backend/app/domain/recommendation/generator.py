@@ -91,31 +91,41 @@ class MoteurRecommandations:
         strategies = []
         groupes_dispo = bilan_production["groupes_disponibles"]
         groupes_engages = bilan_production["groupes_engages"]
-        reserve = groupes_dispo - groupes_engages
         puissance_max = float(barrage.puissance_max_totale)
 
-        # --- Stratégie A : turbinage additionnel ---
-        if reserve > 0:
-            groupes_alt = groupes_engages + reserve
-            puissance_alt = groupes_alt * cls.PUISSANCE_GROUPE
-            debit_turbine_alt = groupes_alt * cls.DEBIT_GROUPE
+        # v0.6.1 (RM-PROD-003 révisée) : tous les groupes disponibles sont
+        # désormais TOUJOURS engagés (retour exploitant) — il n'existe
+        # plus de "groupes en réserve" à démarrer. La marge d'action se
+        # trouve maintenant dans la puissance restante sur les groupes
+        # déjà en service, notamment lorsque certains ne tournent pas à
+        # leur capacité effective faute de demande suffisante (RM-PROD-006).
+        capacite_disponible = bilan_production.get(
+            "capacite_disponible", groupes_dispo * cls.PUISSANCE_GROUPE
+        )
+        marge_puissance = round(capacite_disponible - bilan_production["puissance_produite"], 2)
+
+        # --- Stratégie A : turbinage additionnel (sur les groupes déjà en service) ---
+        if marge_puissance > 0.01:
+            puissance_alt = round(capacite_disponible, 2)
+            debit_turbine_alt = round((puissance_alt / cls.PUISSANCE_GROUPE) * cls.DEBIT_GROUPE, 2)
             debit_residuel_alt = max(0.0, debit_entrant - debit_turbine_alt)
             rejetee = puissance_alt > puissance_max
 
             strategies.append(
                 {
                     "code_regle": "STRAT-TURBINAGE",
-                    "titre": "Absorber l'excédent par turbinage additionnel",
+                    "titre": "Absorber l'excédent en augmentant le turbinage",
                     "description": (
-                        f"Engager les {reserve} groupe(s) supplémentaire(s) disponible(s) "
-                        f"({groupes_engages} → {groupes_alt}) pour turbiner davantage et réduire "
-                        f"le recours aux évacuateurs."
+                        f"Augmenter le turbinage des {groupes_engages} groupe(s) déjà en service "
+                        f"jusqu'à leur capacité disponible (+{marge_puissance:.1f} MW de marge) pour "
+                        f"réduire le recours aux évacuateurs — tous les groupes disponibles restent "
+                        f"en service en permanence (retour exploitant)."
                     ),
                     "justification": (
-                        f"Données utilisées : {groupes_dispo} groupe(s) disponible(s), "
-                        f"{groupes_engages} engagé(s), débit entrant={debit_entrant:.2f} m³/s. "
-                        f"Règles appliquées : RM-PROD-003, RM-PROD-004, RM-SEC-002. "
-                        f"Calcul : puissance nécessaire = {groupes_alt} × 48 = {puissance_alt:.0f} MW ; "
+                        f"Données utilisées : {groupes_dispo} groupe(s) disponible(s) et déjà "
+                        f"engagé(s), débit entrant={debit_entrant:.2f} m³/s. "
+                        f"Règles appliquées : RM-PROD-003, RM-PROD-004, RM-PROD-006, RM-SEC-002. "
+                        f"Calcul : capacité disponible = {puissance_alt:.1f} MW ; "
                         f"puissance max autorisée = {puissance_max:.0f} MW."
                     ),
                     "consequences_attendues": (
@@ -127,7 +137,7 @@ class MoteurRecommandations:
                     "priorite": "HAUTE" if not rejetee else "FAIBLE",
                     "rejetee_securite": rejetee,
                     "motif_rejet": (
-                        f"Puissance requise ({puissance_alt:.0f} MW) supérieure à la puissance "
+                        f"Puissance requise ({puissance_alt:.1f} MW) supérieure à la puissance "
                         f"maximale autorisée ({puissance_max:.0f} MW) — rejetée par RM-SEC-002."
                         if rejetee
                         else None
@@ -166,22 +176,23 @@ class MoteurRecommandations:
             }
         )
 
-        # --- Stratégie C : combinée (turbinage partiel + évacuation) ---
-        if reserve > 0:
+        # --- Stratégie C : combinée (turbinage additionnel partiel + évacuation) ---
+        if marge_puissance > 0.01:
             strategies.append(
                 {
                     "code_regle": "STRAT-COMBINEE",
-                    "titre": "Stratégie combinée : turbinage partiel + évacuation",
+                    "titre": "Stratégie combinée : turbinage additionnel partiel + évacuation",
                     "description": (
-                        "Engager une partie des groupes en réserve et évacuer le solde via les "
-                        "passes, pour limiter à la fois la sollicitation des évacuateurs et le "
-                        "risque de dépassement de puissance."
+                        "Utiliser une partie de la marge de puissance disponible sur les groupes "
+                        "déjà en service et évacuer le solde via les passes, pour limiter à la fois "
+                        "la sollicitation des évacuateurs et le risque de dépassement de puissance."
                     ),
                     "justification": (
                         "Données utilisées : mêmes données que les stratégies de turbinage et "
-                        "d'évacuation ci-dessus. Règles appliquées : RM-PROD-003, RM-EVA-001 à 005, "
-                        "RM-SEC-001. Calcul : partage du débit excédentaire entre la réserve de "
-                        "turbinage disponible et l'évacuation par les passes."
+                        "d'évacuation ci-dessus. Règles appliquées : RM-PROD-003, RM-PROD-006, "
+                        "RM-EVA-001 à 006, RM-SEC-001. Calcul : partage du débit excédentaire entre "
+                        "la marge de puissance disponible sur les groupes en service et "
+                        "l'évacuation par les passes."
                     ),
                     "consequences_attendues": (
                         "Réduction partagée du débit excédentaire, sollicitation modérée à la "

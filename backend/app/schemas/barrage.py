@@ -17,6 +17,7 @@ class BarrageResumeSchema(BaseModel):
     cote_max_admissible: float
     puissance_max_totale: float
     debit_max_turbine: float
+    debit_entrant_seuil_crue_exceptionnelle: Optional[float] = None
 
 
 class GroupeEtatSchema(BaseModel):
@@ -26,6 +27,7 @@ class GroupeEtatSchema(BaseModel):
     etat: EtatGroupeEnum
     puissance_nominale: float
     debit_unitaire: float
+    puissance_max_actuelle: Optional[float] = None
 
 
 class PasseEtatSchema(BaseModel):
@@ -35,10 +37,22 @@ class PasseEtatSchema(BaseModel):
     ouverture_max: float
     ouverture_actuelle: float
     derniere_modification: Optional[datetime] = None
+    debit_max_actuel: Optional[float] = None
 
 
 class GroupeEtatUpdateSchema(BaseModel):
     etat: EtatGroupeEnum
+    # v0.6.1 (RM-PROD-006) : capacité effective si santé dégradée (MW).
+    # Omis -> inchangé. Envoyer explicitement `null` pour revenir à la
+    # capacité nominale pleine.
+    puissance_max_actuelle: Optional[float] = None
+
+
+class PasseEtatUpdateSchema(BaseModel):
+    # v0.6.1 (RM-EVA-006) : débit maximal effectif si santé dégradée (m³/s).
+    # Omis -> inchangé. Envoyer explicitement `null` pour revenir à la
+    # capacité nominale pleine.
+    debit_max_actuel: Optional[float] = None
 
 
 class DerniereExploitationSchema(BaseModel):

@@ -40,6 +40,7 @@ class AllocationGroupeSchema(BaseModel):
 class BilanProductionSchema(BaseModel):
     groupes_disponibles: int
     groupes_engages: int
+    capacite_disponible: float
     puissance_produite: float
     debit_turbine: float
     repartition: List[AllocationGroupeSchema]
@@ -106,9 +107,21 @@ class RejetReponseSchema(BaseModel):
     rejetee: bool
 
 
-def _calculer_debit_a_evacuer(cote_actuelle: float, debit_entrant: float, debit_turbine: float) -> float:
-    debit_excedentaire = debit_entrant - debit_turbine
-    return max(0.0, debit_excedentaire) if cote_actuelle >= MoteurReglesHydrauliques.COTE_OPTIMALE else 0.0
+def _calculer_debit_a_evacuer(
+    cote_actuelle: float, debit_entrant: float, debit_turbine: float, situation_urgence: bool = False
+) -> float:
+    """
+    v0.6.1 (RM-EVA-007) : en situation d'urgence (crue exceptionnelle ou
+    effondrement réseau — RM-004/RM-005), le débit excédentaire doit être
+    évacué même si la cote n'a pas encore atteint la cote optimale : la
+    sécurité prime, on ne temporise pas ("il faut seulement évacuer tout
+    ce qui arrive"). Hors urgence, comportement inchangé : on n'évacue
+    que si la cote est déjà à/au-dessus de l'optimum.
+    """
+    debit_excedentaire = max(0.0, debit_entrant - debit_turbine)
+    if situation_urgence:
+        return debit_excedentaire
+    return debit_excedentaire if cote_actuelle >= MoteurReglesHydrauliques.COTE_OPTIMALE else 0.0
 
 
 @router.post("/analyser", response_model=EvaluationReponseSchema)
@@ -147,11 +160,28 @@ def analyser_situation(donnees: IngestionExploitationSchema, db: Session = Depen
         .all()
     )
 
+    # v0.3 — répartition de charge à partir de l'état réel des groupes
+    # (déplacé avant l'évaluation des règles en v0.6.1 : RM-005 a besoin
+    # de connaître la puissance réellement produite pour détecter un
+    # effondrement réseau).
+    bilan_prod = MoteurCalculProduction.calculer_bilan_production(
+        puissance_demande=donnees.puissance_demande,
+        groupes_en_service=groupes_en_service,
+        puissance_max_totale=float(barrage.puissance_max_totale),
+    )
+
+    seuil_crue = (
+        float(barrage.debit_entrant_seuil_crue_exceptionnelle)
+        if barrage.debit_entrant_seuil_crue_exceptionnelle is not None
+        else None
+    )
     resultats = MoteurReglesHydrauliques.evaluer_toutes_les_regles(
         cote_actuelle=donnees.cote_actuelle,
         debit_entrant=donnees.debit_entrant,
         puissance_demande=donnees.puissance_demande,
         groupes_disponibles=len(groupes_en_service),
+        puissance_produite=bilan_prod["puissance_produite"],
+        debit_entrant_seuil_crue=seuil_crue,
     )
 
     # RM-ALT-001 / RM-SEC-004 : l'alerte sur une situation observée est
@@ -166,20 +196,17 @@ def analyser_situation(donnees: IngestionExploitationSchema, db: Session = Depen
     elif any(r.statut == "AVERTISSEMENT" for r in resultats):
         statut_global = "AVERTISSEMENT"
 
-    # v0.3 — répartition de charge à partir de l'état réel des groupes
-    bilan_prod = MoteurCalculProduction.calculer_bilan_production(
-        puissance_demande=donnees.puissance_demande,
-        groupes_en_service=groupes_en_service,
-        puissance_max_totale=float(barrage.puissance_max_totale),
-    )
+    # situation_urgence couvre désormais, via RM-004/RM-005 (v0.6.1), la
+    # crue exceptionnelle et l'effondrement réseau, en plus du dépassement
+    # de cote (RM-001) déjà couvert par le statut CRITIQUE.
+    situation_urgence = statut_global == "CRITIQUE"
 
     # v0.4 — débit non absorbé par le turbinage -> consignes des 7 passes
     # (calculées "à blanc" contre l'état réel actuel des passes, pour
     # montrer à l'opérateur ce qui SERAIT appliqué s'il valide)
     debit_a_evacuer = _calculer_debit_a_evacuer(
-        donnees.cote_actuelle, donnees.debit_entrant, bilan_prod["debit_turbine"]
+        donnees.cote_actuelle, donnees.debit_entrant, bilan_prod["debit_turbine"], situation_urgence
     )
-    situation_urgence = statut_global == "CRITIQUE"
     bilan_evac = MoteurEvacuateurs.calculer_consignes(
         passes=passes,
         debit_a_evacuer=debit_a_evacuer,
@@ -309,13 +336,29 @@ def valider_exploitation(exploitation_id: int, db: Session = Depends(get_db)):
     # Recalcul déterministe à partir des données figées de l'exploitation,
     # appliqué contre l'état RÉEL actuel des passes au moment de la
     # validation (qui peut avoir légèrement évolué depuis l'analyse).
-    debit_a_evacuer = _calculer_debit_a_evacuer(
-        float(exploitation.cote_amont), float(exploitation.debit_entrant), float(exploitation.debit_turbine)
-    )
     barrage = db.query(Barrage).filter(Barrage.id == exploitation.barrage_id).first()
+
+    # v0.6.1 : réévaluation cohérente avec RM-001/RM-004/RM-005 — cote hors
+    # limites, crue exceptionnelle (débit entrant) ou effondrement réseau
+    # (puissance produite nulle malgré demande) déclenchent tous la même
+    # urgence, indépendamment les uns des autres.
+    seuil_crue = (
+        float(barrage.debit_entrant_seuil_crue_exceptionnelle)
+        if barrage.debit_entrant_seuil_crue_exceptionnelle is not None
+        else None
+    )
     situation_urgence = (
         float(exploitation.cote_amont) > float(barrage.cote_max_admissible)
         or float(exploitation.cote_amont) < float(barrage.cote_min_admissible)
+        or (seuil_crue is not None and float(exploitation.debit_entrant) >= seuil_crue)
+        or (float(exploitation.puissance_demande) > 0 and float(exploitation.puissance_produite) == 0)
+    )
+
+    debit_a_evacuer = _calculer_debit_a_evacuer(
+        float(exploitation.cote_amont),
+        float(exploitation.debit_entrant),
+        float(exploitation.debit_turbine),
+        situation_urgence,
     )
 
     maintenant = datetime.utcnow()

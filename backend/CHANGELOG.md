@@ -1,5 +1,117 @@
 # Changelog — HydroSim Backend
 
+## v0.6.1 — Alignement métier (entretien exploitant)
+
+Correctifs issus d'un entretien avec un exploitant du barrage de
+Songloulou, comparant la logique métier implémentée à ses besoins réels
+exprimés (transcription disponible en pièce jointe de la demande).
+
+### 🔴 Corrigé — bug avéré
+- **`puissance_max_totale` du seed était erronée (348 MW)** —
+  corrigée à **384 MW** (8 groupes × 48 MW, confirmé par l'exploitant :
+  *"384 max, c'est 384 MW"*). `app/core/seed.py` et la valeur par défaut
+  dans `app/models/entities.py` sont désormais alignées.
+
+### 🟠 Modifié — répartition des groupes (RM-PROD-003 révisée)
+- **Tous les groupes disponibles sont désormais toujours engagés** dès
+  qu'il y a une demande réseau > 0, au lieu du nombre minimal
+  nécessaire — conforme au retour exploitant : *"tous les 8 groupes sont
+  toujours fonctionnels [...] la demande est faible, on réduit
+  seulement la puissance. Mais ça tourne toujours."*
+  `app/domain/production/calculator.py` répartit désormais la puissance
+  cible par un algorithme de type "water-filling" (parts égales, avec
+  redistribution du surplus quand un groupe sature sa capacité).
+- Conséquence sur les recommandations (`app/domain/recommendation/generator.py`) :
+  la notion de "groupes en réserve" (non engagés) disparaît. La
+  stratégie *"turbinage additionnel"* devient *"augmenter le turbinage
+  des groupes déjà en service jusqu'à leur capacité disponible"*, basée
+  sur la nouvelle marge `capacite_disponible - puissance_produite`.
+- Le message informatif de `RM-002` (`app/rules/engine.py`) est
+  reformulé en conséquence (ne recommande plus d'engager "N groupes à
+  pleine puissance").
+
+### 🟠 Ajouté — santé dégradée d'un groupe (RM-PROD-006)
+- Nouveau champ nullable **`Groupe.puissance_max_actuelle`** (MW),
+  distinct de `EtatGroupeEnum` qui ne capture que présence/absence —
+  modélise le cas d'un groupe qui *"a un souci"* techniquement mais
+  qu'on ne peut pas arrêter avant l'entretien du week-end, et dont la
+  puissance/vitesse est donc limitée en attendant.
+- Le calcul de répartition plafonne désormais chaque groupe
+  individuellement à sa capacité effective (`puissance_max_actuelle` si
+  renseignée, sinon `puissance_nominale`) plutôt qu'à 48 MW fixe.
+- **`PATCH /barrage/{barrage_id}/groupes/{numero}`** accepte maintenant
+  un champ optionnel `puissance_max_actuelle` (omis = inchangé, `null`
+  explicite = retour à la capacité nominale pleine).
+
+### 🟡 Ajouté — déclencheurs d'urgence manquants (RM-004, RM-005)
+- **`RM-004` — Crue exceptionnelle** : nouveau seuil de **débit
+  entrant**, indépendant de la cote (`Barrage.debit_entrant_seuil_crue_exceptionnelle`,
+  nullable). Déclenche une situation d'urgence dès que le débit entrant
+  atteint ce seuil, sans attendre que la cote elle-même dépasse sa
+  limite. **⚠️ Valeur de seed actuellement provisoire (2 500 m³/s)** :
+  l'entretien cite "plus de 10 000 m³/s", ce qui est physiquement
+  incohérent avec la capacité d'évacuation totale du barrage
+  (~4 800 m³/s à ouverture max des 7 passes) — probable imprécision de
+  transcription. **À confirmer avec l'exploitant avant mise en
+  production.**
+- **`RM-005` — Effondrement réseau** : détecte le cas où la puissance
+  produite est nulle alors que la demande réseau ne l'est pas (*"tous
+  les 8 groupes sont à l'arrêt [...] il faut seulement évacuer tout ce
+  qui arrive"*). Déclenche l'ouverture maximale des passes,
+  indépendamment de la cote.
+- Ces deux règles s'intègrent au pipeline existant : elles remontent des
+  alertes (`AlerteService`) et font passer `statut_global`/`situation_urgence`
+  à `CRITIQUE` au même titre que `RM-001`, sans logique parallèle ad hoc.
+- **`_calculer_debit_a_evacuer`** (`app/api/recommandation.py`) évacue
+  désormais le débit excédentaire même si la cote n'a pas encore atteint
+  la cote optimale, dès lors qu'une situation d'urgence est détectée —
+  auparavant, une crue exceptionnelle ou un effondrement réseau survenant
+  cote basse n'aurait déclenché aucune évacuation malgré l'urgence.
+
+### 🟡 Modifié — ouverture séquentielle des passes (RM-EVA-006)
+- Remplacement de la répartition uniforme et simultanée du débit à
+  évacuer sur les 7 passes par une **ouverture séquentielle** hors
+  situation d'urgence : la passe la plus disponible (santé décroissante)
+  est sollicitée jusqu'à sa capacité avant que la suivante ne soit
+  engagée — conforme au retour exploitant : *"on ouvre à tour de rôle
+  [...] j'ouvre jusqu'à un niveau, après je vois encore l'autre."* En
+  situation d'urgence, ce séquencement est levé : toutes les passes sont
+  sollicitées ensemble au maximum (comportement inchangé, la sécurité
+  prime — RM-SEC-001).
+- Nouveau champ nullable **`Passe.debit_max_actuel`** (m³/s), modélise
+  la santé dégradée d'une passe (distincte de la limite mécanique
+  `ouverture_max`) et détermine son rang dans la séquence d'ouverture.
+- Nouvel endpoint **`PATCH /barrage/{barrage_id}/passes/{numero}`** pour
+  déclarer/lever la santé dégradée d'une passe.
+- La progressivité (RM-EVA-001, 2 m/appel) et le délai d'observation de
+  30 min (RM-EVA-003) restent inchangés et continuent de s'appliquer
+  passe par passe — le séquencement détermine seulement *quelle* passe
+  reçoit la cible de débit en priorité, pas la vitesse d'ouverture d'une
+  passe donnée.
+
+### Limites connues / hypothèses restant à valider avec l'exploitant
+- Le seuil de crue exceptionnelle (`debit_entrant_seuil_crue_exceptionnelle`)
+  est une valeur provisoire, voir ci-dessus.
+- Le "tempo" entre deux ouvertures successives évoqué par l'exploitant
+  (*"15 à 20 minutes [...] avant qu'il n'y ait une action"*) est modélisé
+  ici par le délai d'observation existant de 30 min (RM-EVA-003, hérité
+  de v0.4) plutôt qu'une valeur dédiée — à recaler si l'exploitant
+  confirme un tempo différent selon le contexte.
+- L'automate temps réel évoqué en fin d'entretien (capteur électronique
+  de cote → calcul automatique du temps d'arrivée d'eau → décision
+  automatisée) reste hors périmètre : ce backend produit des
+  *propositions* soumises à validation opérateur (RM-GEN-001, v0.6.0),
+  il n'automatise pas la décision elle-même.
+
+### Note de déploiement
+Comme en v0.2–v0.5, le schéma a changé (nouvelles colonnes nullables sur
+`Barrage`, `Groupe`, `Passe`). Sans migration Alembic en place, un
+`hydrosim.db` existant doit être supprimé pour que `Base.metadata.create_all`
+recrée un schéma cohérent — ou une migration manuelle `ALTER TABLE`
+équivalente doit être appliquée en environnement partagé.
+
+---
+
 ## v0.6.0 — Sécurité & arbitrage
 
 Règles métier ciblées : **RM-SEC-001 à RM-SEC-003, RM-GEN-001**.

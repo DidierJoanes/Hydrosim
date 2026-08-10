@@ -26,10 +26,16 @@ class MoteurReglesHydrauliques:
         cote_actuelle: float, 
         debit_entrant: float, 
         puissance_demande: float,
-        groupes_disponibles: int
+        groupes_disponibles: int,
+        puissance_produite: float = None,
+        debit_entrant_seuil_crue: float = None,
     ) -> List[RegleResultat]:
         """
         Évalue l'ensemble des règles métier et retourne les résultats.
+
+        `puissance_produite` et `debit_entrant_seuil_crue` sont optionnels
+        pour compatibilité ascendante ; sans eux, RM-004/RM-005 (v0.6.1)
+        ne peuvent pas être évaluées et retournent un statut OK neutre.
         """
         resultats = []
         
@@ -41,6 +47,14 @@ class MoteurReglesHydrauliques:
         
         # RM-003 : Équilibre Hydraulique & Gestion des Déverses
         resultats.append(cls._rm_003_gestion_debit(cote_actuelle, debit_entrant, puissance_demande, groupes_disponibles))
+
+        # RM-004 (v0.6.1) : crue exceptionnelle — déclencheur d'urgence
+        # indépendant de la cote (besoin exploitant explicite).
+        resultats.append(cls._rm_004_crue_exceptionnelle(debit_entrant, debit_entrant_seuil_crue))
+
+        # RM-005 (v0.6.1) : effondrement réseau — déclencheur d'urgence
+        # indépendant de la cote (besoin exploitant explicite).
+        resultats.append(cls._rm_005_effondrement_reseau(puissance_demande, puissance_produite))
         
         return resultats
 
@@ -77,9 +91,15 @@ class MoteurReglesHydrauliques:
 
     @classmethod
     def _rm_002_capacite_production(cls, puissance_demande: float, groupes_disponibles: int) -> RegleResultat:
-        """RM-002: Optimisation du nombre de groupes de production à engager"""
+        """RM-002: Adéquation demande / capacité disponible.
+
+        v0.6.1 : le message ne recommande plus d'engager un nombre minimal
+        de groupes — conformément au retour exploitant, tous les groupes
+        disponibles restent en service en permanence, la demande étant
+        répartie entre eux (RM-PROD-003 révisée, voir
+        app/domain/production/calculator.py).
+        """
         puissance_max_possible = groupes_disponibles * cls.PUISSANCE_GROUPE
-        groupes_necessaires = int(-(-puissance_demande // cls.PUISSANCE_GROUPE)) # Arrondi supérieur
         
         if puissance_demande > puissance_max_possible:
             return RegleResultat(
@@ -92,8 +112,68 @@ class MoteurReglesHydrauliques:
         return RegleResultat(
             code_regle="RM-002",
             statut="OK",
-            message=f"Demande couverte. Nombre de groupes recommandé : {groupes_necessaires}/{groupes_disponibles}.",
-            action_recommandee=f"Engager {groupes_necessaires} groupe(s) à pleine puissance."
+            message=f"Demande couverte par les {groupes_disponibles} groupe(s) disponible(s).",
+            action_recommandee=f"Répartir {puissance_demande} MW entre les {groupes_disponibles} groupe(s) disponible(s), tous restant en service."
+        )
+
+    @classmethod
+    def _rm_004_crue_exceptionnelle(cls, debit_entrant: float, seuil: float = None) -> RegleResultat:
+        """RM-004 (v0.6.1) : détection d'une crue exceptionnelle.
+
+        Déclencheur d'urgence sur le DÉBIT ENTRANT, indépendant de la
+        cote — besoin exprimé par l'exploitant : un apport d'eau massif
+        impose l'ouverture maximale des passes avant même que la cote
+        n'ait eu le temps d'atteindre son seuil admissible.
+
+        `seuil` vient de `Barrage.debit_entrant_seuil_crue_exceptionnelle`
+        (valeur actuellement provisoire côté seed — à confirmer avec
+        l'exploitant, voir CHANGELOG v0.6.1).
+        """
+        if seuil is None:
+            return RegleResultat(
+                code_regle="RM-004",
+                statut="OK",
+                message="Seuil de crue exceptionnelle non configuré pour ce barrage — règle ignorée.",
+            )
+        if debit_entrant >= seuil:
+            return RegleResultat(
+                code_regle="RM-004",
+                statut="CRITIQUE",
+                message=f"Débit entrant ({debit_entrant} m³/s) atteint ou dépasse le seuil de crue exceptionnelle ({seuil} m³/s).",
+                action_recommandee="Ouvrir les passes d'évacuation au maximum, indépendamment de la cote actuelle.",
+            )
+        return RegleResultat(
+            code_regle="RM-004",
+            statut="OK",
+            message="Débit entrant sous le seuil de crue exceptionnelle.",
+        )
+
+    @classmethod
+    def _rm_005_effondrement_reseau(cls, puissance_demande: float, puissance_produite: float = None) -> RegleResultat:
+        """RM-005 (v0.6.1) : détection d'un effondrement réseau.
+
+        Besoin exprimé par l'exploitant : en cas d'effondrement du réseau
+        électrique (les 8 groupes s'arrêtent), le débit turbiné devient
+        nul alors que le débit entrant continue d'arriver — il faut alors
+        tout évacuer, indépendamment de la cote.
+        """
+        if puissance_produite is None:
+            return RegleResultat(
+                code_regle="RM-005",
+                statut="OK",
+                message="Bilan de production indisponible — règle ignorée.",
+            )
+        if puissance_demande > 0 and puissance_produite == 0:
+            return RegleResultat(
+                code_regle="RM-005",
+                statut="CRITIQUE",
+                message="Effondrement réseau détecté : demande réseau non nulle mais puissance produite nulle (débit turbiné nul).",
+                action_recommandee="Ouvrir les passes d'évacuation au maximum : tout le débit entrant doit être évacué, indépendamment de la cote.",
+            )
+        return RegleResultat(
+            code_regle="RM-005",
+            statut="OK",
+            message="Production cohérente avec la demande réseau.",
         )
 
     @classmethod
